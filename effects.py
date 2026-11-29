@@ -86,6 +86,7 @@ MODE_CATEGORIES = {
         ("WPM Typing Speed", "⌨️ Спидометр скорости печати", "Цвет плавно разгоняется от синего до огненно-красного по скорости набора (WPM)."),
         ("Reactive Typing", "✨ Реактивный ввод", "Клавиатура вспыхивает ярким цветом при каждом нажатии клавиши и плавно гаснет."),
         ("Ambient Screen", "🖥️ Эмбиент экрана", "Анализирует изображение на мониторе и проецирует преобладающие цвета на клавиатуру."),
+        ("Ambilight Edge", "🌅 Эмбилайт (кромка экрана)", "Нижняя кромка экрана делится на 3 части, и каждая зона клавиатуры повторяет цвет своей части — как Philips Ambilight. Чёрные полосы широкоформатных фильмов автоматически пропускаются."),
     ],
     "🎮 Темы": [
         ("Cyberpunk Neon", "🌆 Киберпанк", "Атмосферный неоновый градиент в стиле Cyberpunk 2077 (Hot Pink / Cyan / Gold)."),
@@ -180,6 +181,13 @@ class LightingEngine:
         # Ambient Screen Cache
         self._ambient_cache = [(0, 0, 0), (0, 0, 0), (0, 0, 0)]
         self._last_ambient_grab = 0
+
+        # Ambilight Edge Cache
+        self._ambilight_cache = [(0, 0, 0), (0, 0, 0), (0, 0, 0)]
+        self._last_ambilight_grab = 0.0
+        self.ambilight_scan = 0.40       # нижние 40% экрана сканируются на чёрные полосы
+        self.ambilight_strip = 0.10      # толщина рабочей полосы: 10% высоты экрана
+        self.ambilight_skip_black = True # пропускать чёрные полосы letterbox
 
         # Pomodoro Timer state
         self._pomodoro_start = time.time()
@@ -710,6 +718,76 @@ class LightingEngine:
             l = apply_brightness(self._ambient_cache[0], bright)
             m = apply_brightness(self._ambient_cache[1], bright)
             r = apply_brightness(self._ambient_cache[2], bright)
+            return l, m, r
+
+        elif mode == "Ambilight Edge":
+            now = time.time()
+            if now - self._last_ambilight_grab > 0.12:
+                self._last_ambilight_grab = now
+                try:
+                    from PIL import Image, ImageChops
+                    user32 = ctypes.windll.user32
+                    scr_w = user32.GetSystemMetrics(0)
+                    scr_h = user32.GetSystemMetrics(1)
+                    scan_h = max(16, int(scr_h * self.ambilight_scan))
+                    try:
+                        region = ImageGrab.grab(bbox=(0, scr_h - scan_h, scr_w, scr_h))
+                    except Exception:
+                        full = ImageGrab.grab()
+                        fw, fh = full.size
+                        region = full.crop((0, fh - max(16, int(fh * self.ambilight_scan)), fw, fh))
+
+                    grid = region.resize((96, 40), Image.BOX)
+                    rr, gg, bb = grid.split()
+                    mx = ImageChops.lighter(ImageChops.lighter(rr, gg), bb).tobytes()
+                    dark_tbl = bytes(1 if i < 28 else 0 for i in range(256))
+
+                    edge = 39
+                    if self.ambilight_skip_black:
+                        edge = -1
+                        for y in range(39, -1, -1):
+                            row = mx[y * 96:(y + 1) * 96]
+                            if row.translate(dark_tbl).count(1) < 82:
+                                edge = y
+                                break
+
+                    if edge >= 0:
+                        strip_rows = max(2, int(40 * self.ambilight_strip / self.ambilight_scan))
+                        top = max(0, edge - strip_rows + 1)
+                        strip = grid.crop((0, top, 96, edge + 1))
+                        sw, sh = strip.size
+
+                        def seg_avg(x0, x1):
+                            p = strip.crop((x0, 0, x1, sh)).resize((1, 1), Image.BOX).getpixel((0, 0))
+                            return (p[0], p[1], p[2])
+
+                        def vivid(c):
+                            hh, ss, vv = colorsys.rgb_to_hsv(c[0] / 255.0, c[1] / 255.0, c[2] / 255.0)
+                            rr, gg, bb = colorsys.hsv_to_rgb(hh, min(1.0, ss * 1.4), vv)
+                            return (int(rr * 255), int(gg * 255), int(bb * 255))
+
+                        if is_single:
+                            raw = vivid(seg_avg(0, sw))
+                            self._ambilight_cache[1] = lerp_color(self._ambilight_cache[1], raw, 0.35)
+                            self._ambilight_cache[0] = self._ambilight_cache[1]
+                            self._ambilight_cache[2] = self._ambilight_cache[1]
+                        else:
+                            targets = (
+                                vivid(seg_avg(0, sw // 3)),
+                                vivid(seg_avg(sw // 3, 2 * sw // 3)),
+                                vivid(seg_avg(2 * sw // 3, sw)),
+                            )
+                            for i in range(3):
+                                self._ambilight_cache[i] = lerp_color(self._ambilight_cache[i], targets[i], 0.35)
+                    else:
+                        for i in range(3):
+                            self._ambilight_cache[i] = lerp_color(self._ambilight_cache[i], (0, 0, 0), 0.35)
+                except Exception:
+                    pass
+
+            l = apply_brightness(self._ambilight_cache[0], bright)
+            m = apply_brightness(self._ambilight_cache[1], bright)
+            r = apply_brightness(self._ambilight_cache[2], bright)
             return l, m, r
 
         elif mode == "Pomodoro Timer":
