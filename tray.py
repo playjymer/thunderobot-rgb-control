@@ -51,6 +51,7 @@ class TrayIcon:
                 pystray.MenuItem("Спидометр печати (WPM)", lambda: self.callbacks["set_mode"]("WPM Typing Speed")),
                 pystray.MenuItem("Реактивный ввод", lambda: self.callbacks["set_mode"]("Reactive Typing")),
                 pystray.MenuItem("Эмбиент экрана", lambda: self.callbacks["set_mode"]("Ambient Screen")),
+                pystray.MenuItem("Эмбилайт (кромка экрана)", lambda: self.callbacks["set_mode"]("Ambilight Edge")),
             )),
             pystray.MenuItem("🎮 Темы", pystray.Menu(
                 pystray.MenuItem("Киберпанк", lambda: self.callbacks["set_mode"]("Cyberpunk Neon")),
